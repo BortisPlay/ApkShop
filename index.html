@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>ApkShop</title>
+<meta name="claude:search" content="ApkShop — магазин APK-игр и приложений в стиле Google Play. Аккаунты с псевдонимом, описанием и иконкой, вход по email или через Google, публикация APK, каталог с поиском и скачивание.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--bg:#f6f8f7;--card:#fff;--tx:#1b1f1d;--mut:#66706b;--ac:#0b8f5a;--ac2:#e6f5ee;--bd:#dfe5e2}
@@ -49,11 +50,15 @@ progress{width:100%;margin-top:12px}
   <button class="sec" onclick="location.hash='publish'">Опубликовать</button>
   <button id="acc" onclick="location.hash=window.__u?'me':'login'">Войти</button>
 </header>
-<main id="v"></main>
+<main id="v"><p class="mut">Загрузка…</p></main>
 <div id="toast"></div>
-<script type="module">
+<script>
+addEventListener('error',e=>{var v=document.getElementById('v');if(v)v.innerHTML='<div class="box"><b>Ошибка скрипта</b><p>'+String(e.message||e.error)+'</p></div>'});
+addEventListener('unhandledrejection',e=>{var t=document.getElementById('toast');t.textContent='Ошибка: '+((e.reason&&(e.reason.code||e.reason.message))||e.reason);t.style.display='block'});
+</script>
+<script type="module" onerror="document.getElementById('v').innerHTML='<div class=&quot;box&quot;><b>Не удалось загрузить Firebase</b><p>Откройте страницу с хостинга (Netlify, Firebase Hosting, GitHub Pages) и проверьте интернет. Из предпросмотра файла в чате она не работает.</p></div>'">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,sendEmailVerification,sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,sendEmailVerification,sendPasswordResetEmail,GoogleAuthProvider,signInWithPopup} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {getFirestore,doc,getDoc,setDoc,updateDoc,addDoc,deleteDoc,collection,getDocs,query,orderBy,limit,where,Bytes,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // ВСТАВЬТЕ СЮДА НАСТРОЙКИ ИЗ FIREBASE (Project settings → Your apps → Web)
@@ -72,18 +77,26 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const img=s=>/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(s||'')?s:'';
 const idOk=s=>/^[\w-]+$/.test(s);
 const CH=900000, MAX=20*1024*1024;
-let auth,db,user=null,me=null,mode='up';
+let auth,db,user=null,me=null,mode='up',busy=false;
 const ok=!!firebaseConfig.apiKey;
 if(ok){const a=initializeApp(firebaseConfig);auth=getAuth(a);db=getFirestore(a)}
 const toast=(t,ms=4000)=>{const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',ms)};
 const av=(p,s=36)=>img(p?.icon)?`<img class="av" style="width:${s}px;height:${s}px" src="${img(p.icon)}" alt="">`:`<span class="av" style="width:${s}px;height:${s}px;font-size:${s*.45}px">${esc((p?.nick||'?')[0]).toUpperCase()}</span>`;
-const msg=e=>({'auth/email-already-in-use':'Этот email уже занят','auth/invalid-credential':'Неверный email или пароль','auth/weak-password':'Пароль слишком короткий (минимум 6)','auth/invalid-email':'Некорректный email','auth/too-many-requests':'Слишком много попыток, подождите','permission-denied':'Нет прав: подтвердите email и проверьте правила базы'}[e.code]||e.code||e.message);
+const msg=e=>({'auth/email-already-in-use':'Этот email уже занят','auth/invalid-credential':'Неверный email или пароль','auth/weak-password':'Пароль слишком короткий (минимум 6)','auth/invalid-email':'Некорректный email','auth/too-many-requests':'Слишком много попыток, подождите','auth/popup-closed-by-user':'Окно входа закрыто','auth/popup-blocked':'Браузер заблокировал окно входа','auth/unauthorized-domain':'Добавьте адрес сайта в Authentication → Settings → Authorized domains','auth/operation-not-allowed':'Этот способ входа не включён в Firebase','permission-denied':'Нет прав: подтвердите email и проверьте правила базы'}[e.code]||e.code||e.message);
 function shrink(f,w,h,q){return new Promise((res,rej)=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=w;c.height=h;const r=Math.max(w/im.width,h/im.height),sw=w/r,sh=h/r;c.getContext('2d').drawImage(im,(im.width-sw)/2,(im.height-sh)/2,sw,sh,0,0,w,h);res(c.toDataURL('image/jpeg',q))};im.onerror=rej;im.src=URL.createObjectURL(f)})}
 const fmt=b=>b>1048576?(b/1048576).toFixed(1)+' МБ':Math.ceil(b/1024)+' КБ';
 
 if(ok)onAuthStateChanged(auth,async u=>{
   user=u;window.__u=u;me=null;
-  if(u){try{const s=await getDoc(doc(db,'users',u.uid));me=s.exists()?s.data():null}catch(e){}}
+  if(u){try{
+    const s=await getDoc(doc(db,'users',u.uid));
+    if(s.exists())me=s.data();
+    else if(!busy){
+      let n=(u.displayName||(u.email||'').split('@')[0]||'').trim().slice(0,24);if(n.length<2)n='user'+n;
+      await setDoc(doc(db,'users',u.uid),{nick:n,bio:'',icon:'',createdAt:serverTimestamp()});
+      me={nick:n,bio:'',icon:''};
+    }
+  }catch(e){console.error(e)}}
   $('#acc').innerHTML=u?`${av(me||{nick:u.email},24)} ${esc(me?.nick||'Профиль')}`:'Войти';
   render();
 });
@@ -108,6 +121,7 @@ async function render(){
     <label>Email</label><input id="em" type="email" autocomplete="email">
     <label>Пароль</label><input id="pw" type="password" autocomplete="${mode==='up'?'new-password':'current-password'}" placeholder="Минимум 6 символов">
     <div class="err" id="er"></div><button style="width:100%" onclick="${mode==='up'?'signUp()':'signIn()'}">${mode==='up'?'Создать аккаунт':'Войти'}</button>
+    <button class="sec" style="width:100%;margin-top:10px" onclick="googleIn()">Войти через Google</button>
     ${mode==='in'?`<p style="text-align:center"><a href="#login" onclick="reset();return false">Забыли пароль?</a></p>`:''}</div>`;
   }else if(h==='me'){
     if(!user){location.hash='login';return}
@@ -153,6 +167,7 @@ setMode:m=>{mode=m;render()},
 async signUp(){
   const nick=$('#nk').value.trim(),em=$('#em').value.trim(),pw=$('#pw').value;
   if(nick.length<2)return E('Псевдоним — минимум 2 символа');
+  busy=true;
   try{
     const c=await createUserWithEmailAndPassword(auth,em,pw);
     const p={nick,bio:'',icon:'',createdAt:serverTimestamp()};
@@ -162,7 +177,9 @@ async signUp(){
     toast('Аккаунт создан. Мы отправили письмо для подтверждения.',6000);
     location.hash='me';
   }catch(e){E(msg(e))}
+  busy=false;
 },
+async googleIn(){try{await signInWithPopup(auth,new GoogleAuthProvider());location.hash='home'}catch(e){E(msg(e))}},
 async signIn(){try{await signInWithEmailAndPassword(auth,$('#em').value.trim(),$('#pw').value);location.hash='home'}catch(e){E(msg(e))}},
 async reset(){const em=$('#em').value.trim();if(!em)return E('Введите email');try{await sendPasswordResetEmail(auth,em);toast('Письмо для сброса пароля отправлено')}catch(e){E(msg(e))}},
 async logout(){await signOut(auth);location.hash='home'},
