@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <title>ApkShop</title>
-<meta name="claude:search" content="ApkShop — магазин APK-игр и приложений в стиле Google Play. Аккаунты с псевдонимом, описанием и иконкой, вход по email или через Google, публикация APK, каталог с поиском и скачивание.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--bg:#f6f8f7;--card:#fff;--tx:#1b1f1d;--mut:#66706b;--ac:#0b8f5a;--ac2:#e6f5ee;--bd:#dfe5e2}
@@ -48,23 +47,24 @@ progress{width:100%;margin-top:12px}
   <div class="logo" onclick="location.hash='home'">Apk<span>Shop</span></div>
   <input class="search" id="q" placeholder="Поиск" oninput="render()">
   <button class="sec" onclick="location.hash='publish'">Опубликовать</button>
-  <button id="acc" onclick="location.hash=window.__u?'me':'login'">Войти</button>
+  <button id="acc" onclick="goAcc()">Войти</button>
 </header>
 <main id="v"><p class="mut">Загрузка…</p></main>
 <div id="toast"></div>
 <script>
-addEventListener('error',e=>{var v=document.getElementById('v');if(v)v.innerHTML='<div class="box"><b>Ошибка скрипта</b><p>'+String(e.message||e.error)+'</p></div>'});
-addEventListener('unhandledrejection',e=>{var t=document.getElementById('toast');t.textContent='Ошибка: '+((e.reason&&(e.reason.code||e.reason.message))||e.reason);t.style.display='block'});
+addEventListener('error',function(e){var v=document.getElementById('v');if(v)v.innerHTML='<div class="box"><b>Ошибка скрипта</b><p>'+String(e.message||e.error)+'</p></div>'});
+addEventListener('unhandledrejection',function(e){var t=document.getElementById('toast');t.textContent='Ошибка: '+((e.reason&&(e.reason.code||e.reason.message))||e.reason);t.style.display='block'});
 </script>
-<script type="module" onerror="document.getElementById('v').innerHTML='<div class=&quot;box&quot;><b>Не удалось загрузить Firebase</b><p>Откройте страницу с хостинга (Netlify, Firebase Hosting, GitHub Pages) и проверьте интернет. Из предпросмотра файла в чате она не работает.</p></div>'">
+<script type="module" onerror="document.getElementById('v').innerHTML='<div class=&quot;box&quot;><b>Не удалось загрузить Firebase</b><p>Откройте страницу с хостинга (Netlify, Firebase Hosting, GitHub Pages) и проверьте интернет.</p></div>'">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,sendEmailVerification,sendPasswordResetEmail,GoogleAuthProvider,signInWithPopup} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {getFirestore,doc,getDoc,setDoc,updateDoc,addDoc,deleteDoc,collection,getDocs,query,orderBy,limit,where,Bytes,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getDatabase,ref,get as rawGet,set as rawSet,update as rawUpdate,push,remove as rawRemove,query,orderByChild,equalTo,limitToLast,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
-// ВСТАВЬТЕ СЮДА НАСТРОЙКИ ИЗ FIREBASE (Project settings → Your apps → Web)
 const firebaseConfig = {
   apiKey: "AIzaSyDRDZ2qAZThTW-JtaZs12YDJR6Peijm28Q",
   authDomain: "apkshop-bortisgames.firebaseapp.com",
+  // ВАЖНО: замените на адрес вашей Realtime Database (виден на странице Build → Realtime Database)
+  databaseURL: "https://apkshop-bortisgames-default-rtdb.firebaseio.com",
   projectId: "apkshop-bortisgames",
   storageBucket: "apkshop-bortisgames.firebasestorage.app",
   messagingSenderId: "919727038195",
@@ -76,122 +76,109 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const img=s=>/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(s||'')?s:'';
 const idOk=s=>/^[\w-]+$/.test(s);
-const CH=900000, MAX=20*1024*1024;
-let auth,db,user=null,me=null,mode='up',busy=false;
-const ok=!!firebaseConfig.apiKey;
-if(ok){const a=initializeApp(firebaseConfig);auth=getAuth(a);db=getFirestore(a)}
+const CH=700000, MAX=20*1024*1024;
+const T=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('DBTIMEOUT')),ms))]);
+const get=r=>T(rawGet(r),10000),set=(r,v)=>T(rawSet(r,v),40000),update=(r,v)=>T(rawUpdate(r,v),40000),remove=r=>T(rawRemove(r),40000);
+const app0=initializeApp(firebaseConfig),auth=getAuth(app0),db=getDatabase(app0);
+let user=null,me=null,mode='up';
 const toast=(t,ms=4000)=>{const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',ms)};
 const av=(p,s=36)=>img(p?.icon)?`<img class="av" style="width:${s}px;height:${s}px" src="${img(p.icon)}" alt="">`:`<span class="av" style="width:${s}px;height:${s}px;font-size:${s*.45}px">${esc((p?.nick||'?')[0]).toUpperCase()}</span>`;
-const msg=e=>({'auth/email-already-in-use':'Этот email уже занят','auth/invalid-credential':'Неверный email или пароль','auth/weak-password':'Пароль слишком короткий (минимум 6)','auth/invalid-email':'Некорректный email','auth/too-many-requests':'Слишком много попыток, подождите','auth/popup-closed-by-user':'Окно входа закрыто','auth/popup-blocked':'Браузер заблокировал окно входа','auth/unauthorized-domain':'Добавьте адрес сайта в Authentication → Settings → Authorized domains','auth/operation-not-allowed':'Этот способ входа не включён в Firebase','permission-denied':'Нет прав: подтвердите email и проверьте правила базы'}[e.code]||e.code||e.message);
+const msg=e=>e.message==='DBTIMEOUT'?'База не отвечает. Проверьте databaseURL в начале скрипта и что Realtime Database создана':/PERMISSION_DENIED/.test(e.message||'')?'Нет прав: проверьте правила базы и вход в аккаунт':({'auth/email-already-in-use':'Этот ник уже занят','auth/invalid-credential':'Неверный ник или пароль','auth/user-not-found':'Неверный ник или пароль','auth/wrong-password':'Неверный ник или пароль','auth/weak-password':'Пароль слишком короткий (минимум 6)','auth/too-many-requests':'Слишком много попыток, подождите','auth/operation-not-allowed':'Включите Email/Password в Authentication','auth/network-request-failed':'Нет соединения'}[e.code]||e.code||e.message);
+const hdr=()=>{$('#acc').innerHTML=user?`${av(me||{nick:'?'},24)} ${esc(me?.nick||'Профиль')}`:'Войти'};
+// ник -> технический email (ник регистронезависимый, допустимы любые символы)
+async function nickEmail(n){
+  const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(n.trim().toLowerCase().normalize('NFKC')));
+  return 'n'+[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,40)+'@apkshop.local';
+}
 function shrink(f,w,h,q){return new Promise((res,rej)=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=w;c.height=h;const r=Math.max(w/im.width,h/im.height),sw=w/r,sh=h/r;c.getContext('2d').drawImage(im,(im.width-sw)/2,(im.height-sh)/2,sw,sh,0,0,w,h);res(c.toDataURL('image/jpeg',q))};im.onerror=rej;im.src=URL.createObjectURL(f)})}
 const fmt=b=>b>1048576?(b/1048576).toFixed(1)+' МБ':Math.ceil(b/1024)+' КБ';
+const list=s=>{const a=[];s.forEach(c=>{a.push({id:c.key,...c.val()})});return a};
+const loadApps=async q=>list(await get(q)).filter(a=>a.ready);
 
-if(ok)onAuthStateChanged(auth,async u=>{
+onAuthStateChanged(auth,async u=>{
   user=u;window.__u=u;me=null;
-  if(u){try{
-    const s=await getDoc(doc(db,'users',u.uid));
-    if(s.exists())me=s.data();
-    else if(!busy){
-      let n=(u.displayName||(u.email||'').split('@')[0]||'').trim().slice(0,24);if(n.length<2)n='user'+n;
-      await setDoc(doc(db,'users',u.uid),{nick:n,bio:'',icon:'',createdAt:serverTimestamp()});
-      me={nick:n,bio:'',icon:''};
-    }
-  }catch(e){console.error(e)}}
-  $('#acc').innerHTML=u?`${av(me||{nick:u.email},24)} ${esc(me?.nick||'Профиль')}`:'Войти';
-  render();
+  hdr();render();
+  if(u){try{const s=await get(ref(db,'users/'+u.uid));if(s.exists()){me=s.val();hdr();render()}}catch(e){console.error(e)}}
 });
 window.addEventListener('hashchange',render);
 
 const card=a=>`<div class="app" onclick="location.hash='app-${a.id}'"><div class="ban">${img(a.banner)?`<img src="${img(a.banner)}" alt="">`:esc((a.name||'A')[0]).toUpperCase()}</div><div class="nm">${esc(a.name)}</div><div class="by">${esc(a.ownerNick)} · ${fmt(a.size)}</div></div>`;
-const loadApps=async(...c)=>(await getDocs(query(collection(db,'apps'),...c))).docs.map(d=>({id:d.id,...d.data()})).filter(a=>a.ready);
 
 async function render(){
-  const v=$('#v');
-  if(!ok){v.innerHTML=`<div class="box"><h1>Нужна настройка</h1><p>Откройте файл и вставьте настройки Firebase в <b>firebaseConfig</b>.</p></div>`;return}
-  const h=location.hash.slice(1)||'home';
+  const v=$('#v'),h=location.hash.slice(1)||'home';
   try{
   if(h==='home'){
     const q=($('#q').value||'').toLowerCase().trim();
-    const apps=(await loadApps(orderBy('createdAt','desc'),limit(60))).filter(a=>a.name.toLowerCase().includes(q));
+    const apps=(await loadApps(query(ref(db,'apps'),orderByChild('createdAt'),limitToLast(60)))).reverse().filter(a=>a.name.toLowerCase().includes(q));
     v.innerHTML=`<div class="hero"><h1>ApkShop</h1><p>Игры и приложения APK — бесплатно, от разработчиков.</p></div><h2>Каталог</h2>`+(apps.length?`<div class="grid">${apps.map(card).join('')}</div>`:`<div class="empty"><b>${q?'Ничего не найдено':'Пока здесь пусто'}</b><br>${q?'':'Станьте первым — опубликуйте свою игру!'}</div>`);
   }else if(h==='login'){
-    if(user){location.hash='me';return}
-    v.innerHTML=`<div class="box"><div class="tabs"><button id="tu" class="${mode==='up'?'on':''}" onclick="setMode('up')">Регистрация</button><button id="ti" class="${mode==='in'?'on':''}" onclick="setMode('in')">Вход</button></div>
-    ${mode==='up'?`<label>Псевдоним</label><input id="nk" maxlength="24" placeholder="2–24 символа">`:''}
-    <label>Email</label><input id="em" type="email" autocomplete="email">
+    if(user){location.hash='home';return}
+    v.innerHTML=`<div class="box"><div class="tabs"><button class="${mode==='up'?'on':''}" onclick="setMode('up')">Регистрация</button><button class="${mode==='in'?'on':''}" onclick="setMode('in')">Вход</button></div>
+    <label>Ник</label><input id="nk" maxlength="24" autocomplete="username" placeholder="2–24 символа">
     <label>Пароль</label><input id="pw" type="password" autocomplete="${mode==='up'?'new-password':'current-password'}" placeholder="Минимум 6 символов">
-    <div class="err" id="er"></div><button style="width:100%" onclick="${mode==='up'?'signUp()':'signIn()'}">${mode==='up'?'Создать аккаунт':'Войти'}</button>
-    <button class="sec" style="width:100%;margin-top:10px" onclick="googleIn()">Войти через Google</button>
-    ${mode==='in'?`<p style="text-align:center"><a href="#login" onclick="reset();return false">Забыли пароль?</a></p>`:''}</div>`;
+    ${mode==='up'?'<div class="note">Почта не нужна. Запомните пароль: восстановить его нельзя.</div>':''}
+    <div class="err" id="er"></div><button style="width:100%" onclick="${mode==='up'?'signUp()':'signIn()'}">${mode==='up'?'Создать аккаунт':'Войти'}</button></div>`;
   }else if(h==='me'){
     if(!user){location.hash='login';return}
-    const mine=(await loadApps(where('owner','==',user.uid))).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
-    v.innerHTML=`<div class="box"><div class="row">${av(me,64)}<div><b>${esc(me?.nick||'')}</b><br><span class="mut">${esc(user.email)}</span></div></div>
-    ${user.emailVerified?'':`<div class="note">Подтвердите email: откройте ссылку в письме, затем нажмите «Я подтвердил».<div class="row" style="margin-top:10px"><button class="sec" onclick="resend()">Отправить снова</button><button onclick="verified()">Я подтвердил</button></div></div>`}
+    const mine=(await loadApps(query(ref(db,'apps'),orderByChild('owner'),equalTo(user.uid)))).sort((a,b)=>b.createdAt-a.createdAt);
+    v.innerHTML=`<div class="box"><div class="row">${av(me,64)}<div><b>${esc(me?.nick||'')}</b></div></div>
     <label>Иконка</label><input id="ic" type="file" accept="image/*">
-    <label>Псевдоним</label><input id="nk" maxlength="24" value="${esc(me?.nick||'')}">
     <label>Описание</label><textarea id="bi" rows="3" maxlength="300">${esc(me?.bio||'')}</textarea>
     <div class="err" id="er"></div><div class="row"><button onclick="saveProfile()">Сохранить</button><button class="sec" onclick="location.hash='u-${user.uid}'">Мой профиль</button><button class="red" onclick="logout()">Выйти</button></div></div>
-    <h2>Мои публикации</h2>${mine.length?mine.map(a=>`<div class="item"><a href="#app-${a.id}">${esc(a.name)}</a><button class="red" onclick="delApp('${a.id}',${a.parts})">Удалить</button></div>`).join(''):'<p class="mut">Пока ничего не опубликовано.</p>'}`;
+    <h2>Мои публикации</h2>${mine.length?mine.map(a=>`<div class="item"><a href="#app-${a.id}">${esc(a.name)}</a><button class="red" onclick="delApp('${a.id}')">Удалить</button></div>`).join(''):'<p class="mut">Пока ничего не опубликовано.</p>'}`;
   }else if(h==='publish'){
     if(!user){location.hash='login';return}
     v.innerHTML=`<div class="box"><h1>Опубликовать</h1>
-    ${user.emailVerified?'':`<div class="note">Сначала подтвердите email в <a href="#me">профиле</a>.</div>`}
     <label>Название *</label><input id="pn" maxlength="60">
     <label>Баннер (необязательно)</label><input id="pb" type="file" accept="image/*">
     <label>Описание (необязательно)</label><textarea id="pd" rows="4" maxlength="2000"></textarea>
     <label>APK-файл * (до 20 МБ)</label><input id="pa" type="file" accept=".apk">
     <div class="err" id="er"></div><button id="pbtn" style="width:100%" onclick="publish()">Опубликовать</button><progress id="pg" value="0" max="1" hidden></progress></div>`;
   }else if(h.startsWith('app-')&&idOk(h.slice(4))){
-    const s=await getDoc(doc(db,'apps',h.slice(4)));
-    if(!s.exists()||!s.data().ready){v.innerHTML=`<div class="empty"><b>Не найдено</b></div>`;return}
-    const a={id:s.id,...s.data()};
+    const s=await get(ref(db,'apps/'+h.slice(4)));
+    if(!s.exists()||!s.val().ready){v.innerHTML=`<div class="empty"><b>Не найдено</b></div>`;return}
+    const a={id:s.key,...s.val()};window.__name=a.name;
     v.innerHTML=`<div class="det">${img(a.banner)?`<img class="b" src="${img(a.banner)}" alt="">`:''}<h1>${esc(a.name)}</h1>
     <p class="mut">от <a href="#u-${esc(a.owner)}">${esc(a.ownerNick)}</a> · ${fmt(a.size)}</p>
-    <button id="dl" onclick="download('${a.id}','${a.parts}')">Скачать</button>
+    <button id="dl" onclick="download('${a.id}',${a.parts})">Скачать</button>
     ${a.desc?`<h2>Описание</h2><p style="white-space:pre-wrap">${esc(a.desc)}</p>`:''}</div>`;
-    window.__name=a.name;
   }else if(h.startsWith('u-')&&idOk(h.slice(2))){
-    const id=h.slice(2),s=await getDoc(doc(db,'users',id));
+    const id=h.slice(2),s=await get(ref(db,'users/'+id));
     if(!s.exists()){v.innerHTML=`<div class="empty"><b>Профиль не найден</b></div>`;return}
-    const p=s.data(),apps=await loadApps(where('owner','==',id));
-    v.innerHTML=`<div class="box"><div class="row">${av(p,72)}<div><h1 style="margin:0">${esc(p.nick)}</h1></div></div>${p.bio?`<p style="white-space:pre-wrap">${esc(p.bio)}</p>`:''}</div>
+    const p=s.val(),apps=await loadApps(query(ref(db,'apps'),orderByChild('owner'),equalTo(id)));
+    v.innerHTML=`<div class="box"><div class="row">${av(p,72)}<h1 style="margin:0">${esc(p.nick)}</h1></div>${p.bio?`<p style="white-space:pre-wrap">${esc(p.bio)}</p>`:''}</div>
     <h2>Публикации</h2>${apps.length?`<div class="grid">${apps.map(card).join('')}</div>`:'<p class="mut">Пока пусто.</p>'}`;
   }else location.hash='home';
   }catch(e){v.innerHTML=`<div class="empty"><b>Ошибка</b><br>${esc(msg(e))}</div>`}
 }
 
-const E=(m)=>{$('#er').textContent=m};
+const E=m=>{$('#er').textContent=m};
+const b64=blob=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(',')[1]);f.readAsDataURL(blob)});
 Object.assign(window,{render,
+goAcc(){const t=user?'me':'login';if(location.hash==='#'+t)render();else location.hash=t},
 setMode:m=>{mode=m;render()},
 async signUp(){
-  const nick=$('#nk').value.trim(),em=$('#em').value.trim(),pw=$('#pw').value;
-  if(nick.length<2)return E('Псевдоним — минимум 2 символа');
-  busy=true;
+  const nick=$('#nk').value.trim(),pw=$('#pw').value;
+  if(nick.length<2)return E('Ник — минимум 2 символа');
+  if(pw.length<6)return E('Пароль — минимум 6 символов');
   try{
-    const c=await createUserWithEmailAndPassword(auth,em,pw);
-    const p={nick,bio:'',icon:'',createdAt:serverTimestamp()};
-    await setDoc(doc(db,'users',c.user.uid),p);
-    me={nick,bio:'',icon:''};
-    await sendEmailVerification(c.user);
-    toast('Аккаунт создан. Мы отправили письмо для подтверждения.',6000);
-    location.hash='me';
+    const c=await createUserWithEmailAndPassword(auth,await nickEmail(nick),pw);
+    await set(ref(db,'users/'+c.user.uid),{nick,bio:'',icon:'',createdAt:serverTimestamp()});
+    me={nick,bio:'',icon:''};hdr();toast('Аккаунт создан!');location.hash='home';
   }catch(e){E(msg(e))}
-  busy=false;
 },
-async googleIn(){try{await signInWithPopup(auth,new GoogleAuthProvider());location.hash='home'}catch(e){E(msg(e))}},
-async signIn(){try{await signInWithEmailAndPassword(auth,$('#em').value.trim(),$('#pw').value);location.hash='home'}catch(e){E(msg(e))}},
-async reset(){const em=$('#em').value.trim();if(!em)return E('Введите email');try{await sendPasswordResetEmail(auth,em);toast('Письмо для сброса пароля отправлено')}catch(e){E(msg(e))}},
+async signIn(){
+  const nick=$('#nk').value.trim();
+  if(!nick)return E('Введите ник');
+  try{await signInWithEmailAndPassword(auth,await nickEmail(nick),$('#pw').value);location.hash='home'}catch(e){E(msg(e))}
+},
 async logout(){await signOut(auth);location.hash='home'},
-async resend(){try{await sendEmailVerification(user);toast('Письмо отправлено')}catch(e){toast(msg(e))}},
-async verified(){await user.reload();await user.getIdToken(true);user=auth.currentUser;toast(user.emailVerified?'Email подтверждён':'Пока не подтверждён');render()},
 async saveProfile(){
-  const nick=$('#nk').value.trim(),bio=$('#bi').value.trim(),f=$('#ic').files[0];
-  if(nick.length<2)return E('Псевдоним — минимум 2 символа');
+  const bio=$('#bi').value.trim(),f=$('#ic').files[0];
   try{
     const icon=f?await shrink(f,128,128,.8):(me?.icon||'');
-    await updateDoc(doc(db,'users',user.uid),{nick,bio,icon});
-    me={...me,nick,bio,icon};$('#acc').innerHTML=`${av(me,24)} ${esc(nick)}`;toast('Сохранено');render();
+    await update(ref(db,'users/'+user.uid),{bio,icon});
+    me={...me,bio,icon};hdr();toast('Сохранено');render();
   }catch(e){E(msg(e))}
 },
 async publish(){
@@ -199,39 +186,41 @@ async publish(){
   if(!name)return E('Введите название');
   if(!af||!/\.apk$/i.test(af.name))return E('Выберите файл .apk');
   if(af.size>MAX)return E('APK больше 20 МБ');
-  if(!me)return E('Сначала заполните профиль');
+  if(!me)return E('Профиль не загружен, обновите страницу');
   btn.disabled=true;E('');pg.hidden=false;
   try{
-    const banner=bf?await shrink(bf,640,360,.75):'',parts=Math.ceil(af.size/CH);
-    const ref=await addDoc(collection(db,'apps'),{name,desc,banner,owner:user.uid,ownerNick:me.nick,size:af.size,parts,ready:false,createdAt:serverTimestamp()});
-    const buf=new Uint8Array(await af.arrayBuffer());pg.max=parts;
+    const banner=bf?await shrink(bf,480,270,.7):'',parts=Math.ceil(af.size/CH);
+    const r=push(ref(db,'apps')),id=r.key;
+    await set(r,{name,desc,banner,owner:user.uid,ownerNick:me.nick,size:af.size,parts,ready:false,createdAt:serverTimestamp()});
+    pg.max=parts;
     for(let i=0;i<parts;i++){
-      await setDoc(doc(db,'apps',ref.id,'files',String(i).padStart(4,'0')),{i,data:Bytes.fromUint8Array(buf.subarray(i*CH,(i+1)*CH))});
+      await set(ref(db,`files/${id}/${i}`),await b64(af.slice(i*CH,(i+1)*CH)));
       pg.value=i+1;
     }
-    await updateDoc(ref,{ready:true});
-    toast('Опубликовано!');location.hash='app-'+ref.id;
+    await update(r,{ready:true});
+    toast('Опубликовано!');location.hash='app-'+id;
   }catch(e){E(msg(e));btn.disabled=false}
 },
 async download(id,parts){
-  const b=$('#dl');b.disabled=true;b.textContent='Загрузка…';
+  const b=$('#dl');b.disabled=true;
   try{
-    const s=await getDocs(query(collection(db,'apps',id,'files'),orderBy('i')));
-    if(s.size!=parts)throw new Error('Файл загружен не полностью');
-    const blob=new Blob(s.docs.map(d=>d.data().data.toUint8Array()),{type:'application/vnd.android.package-archive'});
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(window.__name||'app')+'.apk';a.click();
+    const out=[];
+    for(let i=0;i<parts;i++){
+      b.textContent=`Загрузка ${Math.round(i/parts*100)}%`;
+      const s=await get(ref(db,`files/${id}/${i}`));
+      if(!s.exists())throw new Error('Файл загружен не полностью');
+      out.push(Uint8Array.from(atob(s.val()),c=>c.charCodeAt(0)));
+    }
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(out,{type:'application/vnd.android.package-archive'}));
+    a.download=(window.__name||'app')+'.apk';a.click();
   }catch(e){toast(msg(e))}
   b.disabled=false;b.textContent='Скачать';
 },
-async delApp(id,parts){
-  if(!window.__del||window.__del!==id){window.__del=id;toast('Нажмите «Удалить» ещё раз для подтверждения');return}
-  try{
-    const s=await getDocs(collection(db,'apps',id,'files'));
-    for(const d of s.docs)await deleteDoc(d.ref);
-    await deleteDoc(doc(db,'apps',id));window.__del=null;toast('Удалено');render();
-  }catch(e){toast(msg(e))}
+async delApp(id){
+  if(window.__del!==id){window.__del=id;toast('Нажмите «Удалить» ещё раз для подтверждения');return}
+  try{await remove(ref(db,'files/'+id));await remove(ref(db,'apps/'+id));window.__del=null;toast('Удалено');render()}catch(e){toast(msg(e))}
 }});
-render();
 </script>
 </body>
 </html>
